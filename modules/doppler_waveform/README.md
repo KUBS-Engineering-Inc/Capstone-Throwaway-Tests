@@ -72,3 +72,7 @@ Coordinates are full-frame pixels (origin top left). Images with no waveform are
 -   **Pixel coordinates only:** This stage does not convert image
     coordinates into time, velocity, or other physical units. The
     `scale_ocr` stage fits the velocity axis separately.
+
+## Cross-check
+
+[`tools/flowave_crosscheck`](../../tools/flowave_crosscheck/README.md) runs a Python port of FloWave.US's envelope extraction on the frames of a harness run. It compares the result with this stage's envelope in cm/s.

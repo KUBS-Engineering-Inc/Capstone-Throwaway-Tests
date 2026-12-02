@@ -1,8 +1,6 @@
 # FloWave.US cross-check
 
-Checks `doppler_waveform`'s envelope against the method used by [FloWave.US](https://github.com/ccoolbaugh/FloWave.US), open-source MATLAB software for Doppler blood-flow analysis. `main.py` is a Python port of the "Raw" branch of FloWave's `SourceCode/PulseExtraction.m`. It works on still screenshots, so it needs no MATLAB and no video.
-
-FloWave is normally calibrated by clicking on the video. Here the calibration comes from our own stages instead: the Doppler region is `doppler_waveform`'s ROI, and pixel rows are converted to cm/s with `scale_ocr`'s fit.
+Checks `doppler_waveform`'s envelope against the method used by [FloWave.US](https://github.com/ccoolbaugh/FloWave.US), open-source MATLAB software for Doppler blood-flow analysis. It runs the Python port of FloWave in [`tools/flowave`](../flowave/README.md), which works on still screenshots and is calibrated from `doppler_waveform`'s ROI and `scale_ocr`'s velocity fit, and compares FloWave's traces with `doppler_waveform`'s envelope in cm/s. To get FloWave's output on its own, use `tools/flowave`.
 
 ## How to Run
 
@@ -44,21 +42,6 @@ The run also prints the averages over all frames.
 
 ## FloWave's method
 
-For each column, FloWave:
-
-1. **Blanks the baseline:** sets the rows within 2 px of the zero-velocity line to black.
-2. **Keeps gray pixels:** a pixel counts if its R, G and B are within `--gray-thresh` of each other and its brightness, (R+G+B)/3, is at least 10.
-3. **Calculates velocities from the kept pixels:**
-   - `max` is the peak envelope;
-   - `min` is the lowest velocity;
-   - `mean` is the plain mean;
-   - `wtmean` is a brightness-weighted mean;
-   - `envelope` is `max + min`, which FloWave passes on as its maximum velocity.
-
-Where the port differs or FloWave has quirks:
-
-- **`wtmean` weights list position, not row.** FloWave weights each kept pixel's position in the list of kept pixels (1, 2, 3, …), not its row, then takes the pixel at that position. Where a column's kept pixels have gaps, this differs from `doppler_waveform`'s true brightness-weighted mean row.
-- **Empty columns are blank here.** FloWave writes 0 for `mean` and `wtmean`, and 200/−200 for `max`/`min`, so `envelope` comes out as 0.
-- **The peak trace jumps on specks.** There's no noise filter, so a single bright speck sets the column's `max`. The summary therefore also gives the frame's peak after a 5-column median filter, `flowave_peak_med5_cm_s`. That column is our addition, not FloWave's.
+See [`tools/flowave`](../flowave/README.md#flowaves-method) for how FloWave extracts its traces and where the port differs. `flowave_peak_med5_cm_s` is the frame's peak after a 5-column median filter, our addition, because FloWave's max trace jumps on single bright specks.
 
 FloWave.US is Copyright (c) 2015 Crystal Coolbaugh and released under the MIT License.

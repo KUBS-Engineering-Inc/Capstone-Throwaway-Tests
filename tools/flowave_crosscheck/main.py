@@ -31,10 +31,13 @@ FloWave's (BaseY1 - y) * VelCon with BaseY1 = zero_y and VelCon = -cm_s_per_px.
 FloWave.US is Copyright (c) 2015 Crystal Coolbaugh, MIT License.
 
 Usage, from the repository root:
-    python tools/flowave_crosscheck/main.py <run id or run folder> [--out DIR]
+    python tools/flowave_crosscheck/main.py <screenshot, folder or run> [--out DIR]
         [--gray-thresh 30] [--previews N]
+Given a screenshot or a folder of screenshots, it first runs doppler_waveform
+and scale_ocr on them itself; given a harness run, it reads their results.
 """
 import argparse
+import contextlib
 import csv
 import importlib.util
 import math
@@ -122,15 +125,48 @@ def pulse_extraction_raw(img, roi, cm_s_per_px, cm_s_at_y0, zero_y, gray_thresh=
     return out
 
 
-# --- reading a harness run --------------------------------------------------
+# --- what to check: a harness run, or images ----------------------------------
 
-def resolve_run(arg):
+def is_run(path):
+    return path.is_dir() and (is_frame_layout(path) or stage_dir(path, "extract_frames") is not None)
+
+
+def resolve_input(arg):
+    """`arg` -> ("run", run folder) or ("images", image file or folder)."""
     p = Path(arg)
-    if p.is_dir():
-        return p.resolve()
-    if (RUNS / arg).is_dir():
-        return (RUNS / arg).resolve()
-    raise SystemExit(f"No such run: {arg} (looked in {RUNS})")
+    if is_run(p):
+        return "run", p.resolve()
+    if is_run(RUNS / arg):
+        return "run", (RUNS / arg).resolve()
+    if p.is_file() or p.is_dir():
+        return "images", p.resolve()
+    raise SystemExit(f"Not an image, a folder or a run: {arg} (runs are looked for in {RUNS})")
+
+
+def load_run(run_dir, scratch):
+    """(frames folder, velocity_scale rows, envelope rows) from a harness run."""
+    frames_dir = stage(run_dir, "extract_frames", scratch)
+    scales = read_rows(stage(run_dir, "scale_ocr", scratch) / "velocity_scale.csv")
+    envelope = read_rows(stage(run_dir, "doppler_waveform", scratch) / "envelope.csv")
+    return frames_dir, scales, envelope
+
+
+def load_images(path, scratch):
+    """Run doppler_waveform and scale_ocr on an image or a folder of images (as
+    full screenshots) and return the same as load_run()."""
+    from dag import load_stage  # harness/src is on sys.path
+    results = {}
+    for name in ("doppler_waveform", "scale_ocr"):
+        out = Path(scratch) / name
+        print(f"Running {name} on {path.name}...")
+        with open(Path(scratch) / f"{name}.log", "w") as log, \
+                contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+            load_stage(name).run(path, out, save_previews=False)
+        results[name] = out
+    frames_dir = path.parent if path.is_file() else path
+    scales = read_rows(results["scale_ocr"] / "velocity_scale.csv")
+    envelope = read_rows(results["doppler_waveform"] / "envelope.csv")
+    return frames_dir, scales, envelope
 
 
 def stage(run_dir, name, scratch):
@@ -163,29 +199,34 @@ def mean_or_none(vals):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("run", help="harness run id (harness/output/runs/<id>) or a run folder")
-    ap.add_argument("--out", type=Path, help=f"output folder (default {DEFAULT_OUT.relative_to(REPO)}/<run id>)")
+    ap.add_argument("input", help="a screenshot, a folder of screenshots, or a harness run "
+                                  "(run id in harness/output/runs/ or a run folder)")
+    ap.add_argument("--out", type=Path,
+                    help=f"output folder (default {DEFAULT_OUT.relative_to(REPO)}/<run id or image name>)")
     ap.add_argument("--gray-thresh", type=float, default=GRAY_THRESH,
                     help=f"FloWave's GrayThresh: max |R-G| and |G-B| for a gray pixel (default {GRAY_THRESH})")
     ap.add_argument("--previews", type=int, default=5, metavar="N",
                     help="write an overlay for the first N frames (default 5, 0 for none)")
     args = ap.parse_args(argv)
 
-    run_dir = resolve_run(args.run)
-    out = args.out or DEFAULT_OUT / run_dir.name
+    kind, src = resolve_input(args.input)
+    out = args.out or DEFAULT_OUT / (src.name if kind == "run" else src.stem)
     out.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="flowave-") as scratch:
-        frames_dir = stage(run_dir, "extract_frames", scratch)
-        scales = {r["image"]: r for r in read_rows(stage(run_dir, "scale_ocr", scratch) / "velocity_scale.csv")}
+        frames_dir, scale_rows, envelope_rows = (load_run if kind == "run" else load_images)(src, scratch)
+        scales = {r["image"]: r for r in scale_rows}
         ours = defaultdict(dict)
-        for r in read_rows(stage(run_dir, "doppler_waveform", scratch) / "envelope.csv"):
+        for r in envelope_rows:
             ours[r["image"]][int(r["x"])] = fnum(r["y"])
 
         images = sorted(set(scales) & set(ours))
         skipped = sorted(set(ours) - set(scales))
         if not images:
-            raise SystemExit("No frame has both a doppler_waveform envelope and a scale_ocr velocity fit")
+            raise SystemExit("No frame has both a doppler_waveform envelope and a scale_ocr velocity fit"
+                             + ("" if kind == "run" else
+                                f" (no waveform found: {sorted(set(scales) - set(ours))}; "
+                                f"no velocity fit: {skipped})"))
         print(f"{len(images)} frame(s) with an envelope and a velocity fit"
               + (f"; {len(skipped)} without a velocity fit skipped" if skipped else ""))
 

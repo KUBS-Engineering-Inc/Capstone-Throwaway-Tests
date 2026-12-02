@@ -1,24 +1,36 @@
 # FloWave.US cross-check
 
-Checks `doppler_waveform`'s envelope against the method used by [FloWave.US](https://github.com/ccoolbaugh/FloWave.US), open-source MATLAB software for Doppler blood-flow analysis. `main.py` is a Python port of the "Raw" branch of FloWave's `SourceCode/PulseExtraction.m`. It runs on the frames of a harness run, so it needs no MATLAB.
+Checks `doppler_waveform`'s envelope against the method used by [FloWave.US](https://github.com/ccoolbaugh/FloWave.US), open-source MATLAB software for Doppler blood-flow analysis. `main.py` is a Python port of the "Raw" branch of FloWave's `SourceCode/PulseExtraction.m`. It works on still screenshots, so it needs no MATLAB and no video.
 
-FloWave is normally calibrated by clicking on the video. Here that calibration comes from the run instead: the Doppler region is `doppler_waveform`'s ROI, and pixel rows are converted to cm/s with `scale_ocr`'s fit.
+FloWave is normally calibrated by clicking on the video. Here the calibration comes from our own stages instead: the Doppler region is `doppler_waveform`'s ROI, and pixel rows are converted to cm/s with `scale_ocr`'s fit.
 
 ## How to Run
 
-From the repository root, with the virtual environment activated, after a harness run of the vessels pipeline:
+From the repository root, with the virtual environment activated.
+
+**One screenshot** (or a folder of them):
+
+```bash
+python tools/flowave_crosscheck/main.py path/to/frame_003000.jpg
+```
+
+It runs `doppler_waveform` and `scale_ocr` on the image itself, then the FloWave port, and writes to `data/flowave_crosscheck/output/frame_003000/`. The image must be a full Terason screenshot (1024 × 768 layout) with a spectral Doppler display. A folder is searched recursively, and each image in it is checked.
+
+**A harness run** of the vessels pipeline:
 
 ```bash
 python tools/flowave_crosscheck/main.py full_flat
 ```
 
-The argument is a run id in `harness/output/runs/` or the path to a run folder. Runs in either layout work. Options:
+The argument is a run id in `harness/output/runs/` or the path to a run folder, in either layout. It reads the run's `doppler_waveform` and `scale_ocr` results instead of running them again, and writes to `data/flowave_crosscheck/output/<run id>/`.
 
-- `--out DIR`: the output folder. The default is `data/flowave_crosscheck/output/<run id>/`.
+Options:
+
+- `--out DIR`: the output folder.
 - `--gray-thresh N`: FloWave's gray-pixel tolerance, the largest |R−G| and |G−B| a pixel can have. The default is 30, FloWave's starting value.
 - `--previews N`: write overlays for the first N frames. The default is 5.
 
-Only frames that have both an envelope and a velocity fit are checked.
+Only frames that have both an envelope and a velocity fit are checked. When a screenshot is missing either one, it says which.
 
 ## Output
 

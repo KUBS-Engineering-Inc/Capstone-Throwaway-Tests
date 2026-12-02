@@ -1,0 +1,15 @@
+metric,value
+image,waveform_good.png
+cycle_detection_method,ecg
+complete_cycles_count,2
+y_baseline_px,420.00
+cm_per_px,0.250000
+tamean_weighted_cm_s,-28.7921
+tamean_max_half_cm_s,-12.3443
+tamean_midpoint_cm_s,-28.7391
+bias_max_half_vs_weighted_cm_s,16.4477
+bias_midpoint_vs_weighted_cm_s,0.0530
+rmse_max_half_vs_weighted_cm_s,16.4449
+rmse_midpoint_vs_weighted_cm_s,0.0873
+rel_pct_diff_max_half,57.13
+rel_pct_diff_midpoint,0.18

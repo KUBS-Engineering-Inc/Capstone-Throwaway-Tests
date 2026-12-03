@@ -1,0 +1,9 @@
+comparison,n_samples,ours_mean_cm_s,flowave_mean_cm_s,signed_bias_cm_s,mae_cm_s,rmse_cm_s,rel_pct_error
+1. Weighted vs FW wtmean (per-col),574,-20.5526,-20.4551,-0.0975,1.9189,2.2559,0.48
+2. Midpoint vs FW mean (per-col),574,-19.5051,-20.3767,0.8716,2.8163,3.8715,-4.28
+3. Max (raw) vs FW max (per-col),574,-25.3056,-4.1366,-21.169,21.9883,32.3966,511.75
+1. Weighted vs FW wtmean (cycle),2,-20.9226,-20.7107,-0.2118,0.2118,0.2202,1.02
+2. Midpoint vs FW mean (cycle),2,-20.1132,-20.7541,0.6409,0.6409,0.6496,-3.09
+3. Max/2 vs FW max/2 (cycle),2,-13.2647,-2.0691,-11.1956,11.1956,11.1961,541.07
+2b. Midpoint vs FW wtmean (cycle),2,-20.1132,-20.7107,0.5975,0.5975,0.6045,-2.89
+3b. Max/2 vs FW wtmean (cycle),2,-13.2647,-20.7107,7.446,7.446,7.4465,-35.95

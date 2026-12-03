@@ -1,0 +1,2 @@
+image,columns,both_detected,ours_tavg_cm_s,flowave_mean_tavg_cm_s,flowave_wtmean_tavg_cm_s,flowave_max_tavg_cm_s,flowave_max_half_tavg_cm_s,mae_vs_mean_cm_s,mae_vs_wtmean_cm_s,mae_vs_max_cm_s,rmse_vs_wtmean_cm_s,bias_vs_wtmean_cm_s,rel_pct_diff_vs_wtmean,rel_pct_diff_vs_mean,rel_pct_diff_vs_max_half,ours_peak_cm_s,flowave_peak_cm_s,flowave_peak_med5_cm_s
+waveform_good.png,612,612,19.552,20.245,19.907,36.731,18.365,2.582,1.859,17.179,2.369,-0.355,-1.784,-3.425,6.46,69.721,114.349,104.157

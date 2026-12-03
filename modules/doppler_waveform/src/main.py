@@ -4,25 +4,23 @@ Usage:
     python modules/doppler_waveform/src/main.py [INPUT] [OUTPUT] [--no-previews]
 
 INPUT is one of (default: all of data/doppler_waveform/input/):
-  - a full screenshot, a directory of them (searched recursively), or a bare
+- a full screenshot, a directory of them (searched recursively), or a bare
     filename inside data/doppler_waveform/input/;
-  - full frames plus segment_windows' windows.csv: a directory holding a
+- full frames plus segment_windows' windows.csv: a directory holding a
     windows.csv and the frames it names, or (as the harness passes it) a
     directory with two folders, one holding windows.csv and the other the
     frames. Only frames with a spectral window are processed.
 OUTPUT is a directory (default: data/doppler_waveform/output/).
 
-Writes to OUTPUT, keyed by image:
-  envelope.csv          image, x, y, detected, interpolated: one row per column
-                        of the waveform region. y is the brightness-weighted mean
-                        row of the waveform in that column; it is blank where no
-                        waveform was found and the gap was too long to fill.
-  waveform_summary.csv  image, columns, detected_columns, interpolated_columns,
-                        missing_columns, waveform_pixels
-Coordinates are full-frame pixels (origin top left); no velocity conversion yet.
-Images with no waveform are skipped and listed in the log. Unless --no-previews
-is given, also writes the waveform mask and the envelope overlay per image.
-The waveform region is a fixed rectangle on the 1024x768 Terason layout.
+When run with default OUTPUT, writes strictly into per-image subfolders `OUTPUT/<image_stem>/`:
+  envelope_coordinates.csv   x, y (full-frame pixels; NaN where missing)
+  envelope_y.csv             y, valid
+  waveform_coordinates.csv   x, y foreground waveform pixels
+  envelope_overlay.png       diagnostic envelope overlay (unless --no-previews)
+  waveform_mask.png          binary Doppler mask (unless --no-previews)
+
+When invoked with a custom OUTPUT directory (such as `harness` or `flowave_crosscheck`),
+also writes combined `envelope.csv` and `waveform_summary.csv` at the root of OUTPUT.
 """
 import argparse
 import csv
@@ -32,7 +30,6 @@ import cv2
 import numpy as np
 
 from config import ASSETS_DIR, OUTPUT_DIR
-from previews import write_previews
 from waveform_extractor import crop, extract_envelope, extract_waveform
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
@@ -66,11 +63,7 @@ def list_images(path):
 
 
 def find_windows(path):
-    """(windows.csv, frames directory) if `path` holds segment_windows output, else None.
-
-    Either `path` holds windows.csv next to the frames, or it holds two folders
-    (the harness's layout for a node with two inputs): one with windows.csv and
-    one with the frames."""
+    """(windows.csv, frames directory) if `path` holds segment_windows output, else None."""
     path = Path(path)
     if not path.is_dir():
         return None
@@ -86,8 +79,7 @@ def find_windows(path):
 
 
 def load_inputs(path):
-    """[(name, image path)] to process. With segment_windows output, only the
-    frames that have a spectral window; the full frame is used, not the crop."""
+    """[(name, image path)] to process."""
     windows = find_windows(path)
     if windows is None:
         return list_images(path)
@@ -105,16 +97,37 @@ def write_csv(path, fields, rows):
         writer.writerows(rows)
 
 
+def _save_subfolder_previews(item_dir, img, mask, envelope_coords):
+    """Save `waveform_mask.png` and `envelope_overlay.png` directly inside `item_dir`."""
+    cv2.imwrite(str(item_dir / "waveform_mask.png"), mask)
+
+    overlay = img.copy()
+    ys = envelope_coords[:, 1]
+    finite = np.isfinite(ys)
+    edges = np.diff(np.r_[False, finite, False].astype(int))
+    for start, end in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
+        if end - start >= 2:
+            pts = np.round(envelope_coords[start:end]).astype(np.int32)
+            cv2.polylines(
+                overlay, [pts], isClosed=False, color=(0, 255, 0),
+                thickness=1, lineType=cv2.LINE_AA,
+            )
+        elif end - start == 1:
+            pt = (int(round(envelope_coords[start, 0])), int(round(envelope_coords[start, 1])))
+            cv2.circle(overlay, pt, radius=0, color=(0, 255, 0), thickness=-1)
+
+    cv2.imwrite(str(item_dir / "envelope_overlay.png"), overlay)
+
+
 def run(input, output, save_previews=True, progress=None):
-    """Extract the waveform envelope from every image under `input` (see the
-    module docstring for the accepted layouts) and write the CSVs (and, with
-    `save_previews`, diagnostic images) to `output`.
-    `progress(done, total)`, if given, is called after each image.
-    Returns the number of images processed."""
+    """Extract the waveform envelope from every image under `input`."""
     out_dir = Path(output)
     out_dir.mkdir(parents=True, exist_ok=True)
+    is_custom_out = out_dir.resolve() != Path(OUTPUT_DIR).resolve()
+
     inputs = load_inputs(input)
     summary, envelope, skipped = [], [], []
+
     for i, (name, img_path) in enumerate(inputs):
         if progress:
             progress(i, len(inputs))
@@ -129,6 +142,7 @@ def run(input, output, save_previews=True, progress=None):
             print(f"Skipping {name}: {e}")
             skipped.append((name, str(e)))
             continue
+
         xs, ys = r["envelope_coords"][:, 0], r["envelope_coords"][:, 1]
         valid, interpolated = r["valid_columns"], r["interpolated_columns"]
         row = dict(image=name, columns=len(ys), detected_columns=int(valid.sum()),
@@ -136,16 +150,52 @@ def run(input, output, save_previews=True, progress=None):
                    missing_columns=int(np.isnan(ys).sum()), waveform_pixels=len(r["waveform_coords"]))
         print(", ".join(f"{k}={v}" for k, v in row.items() if k != "image"))
         summary.append(row)
-        envelope += [dict(image=name, x=int(x), y="" if np.isnan(y) else round(float(y), 3),
-                          detected=bool(d), interpolated=bool(f))
-                     for x, y, d, f in zip(xs, ys, valid, interpolated)]
+
+        if is_custom_out:
+            envelope += [dict(image=name, x=int(x), y="" if np.isnan(y) else round(float(y), 3),
+                              detected=bool(d), interpolated=bool(f))
+                         for x, y, d, f in zip(xs, ys, valid, interpolated)]
+
+        item_dir = out_dir / Path(name).with_suffix("")
+        item_dir.mkdir(parents=True, exist_ok=True)
+
+        np.savetxt(
+            item_dir / "envelope_coordinates.csv",
+            r["envelope_coords"],
+            delimiter=",",
+            header="x,y",
+            comments="",
+            fmt=["%d", "%.4f"],
+        )
+        np.savetxt(
+            item_dir / "envelope_y.csv",
+            np.column_stack((ys, valid.astype(int))),
+            delimiter=",",
+            header="y,valid",
+            comments="",
+            fmt=["%.4f", "%d"],
+        )
+        np.savetxt(
+            item_dir / "waveform_coordinates.csv",
+            r["waveform_coords"],
+            delimiter=",",
+            header="x,y",
+            comments="",
+            fmt="%d",
+        )
+
         if save_previews:
-            write_previews(out_dir / Path(name).with_suffix(""), img, r["mask"], r["envelope_coords"])
+            _save_subfolder_previews(item_dir, img, r["mask"], r["envelope_coords"])
 
     if progress:
         progress(len(inputs), len(inputs))
-    write_csv(out_dir / "waveform_summary.csv", SUMMARY_FIELDS, summary)
-    write_csv(out_dir / "envelope.csv", ["image", "x", "y", "detected", "interpolated"], envelope)
+
+    # Write combined root CSVs only for external runners (`flowave_crosscheck`, `harness`)
+    # so default `data/doppler_waveform/output/` stays strictly subfolder-only.
+    if is_custom_out:
+        write_csv(out_dir / "waveform_summary.csv", SUMMARY_FIELDS, summary)
+        write_csv(out_dir / "envelope.csv", ["image", "x", "y", "detected", "interpolated"], envelope)
+
     print(f"\nDone: processed {len(summary)} of {len(inputs)} image(s) -> {out_dir}")
     for name, reason in skipped:
         print(f"  skipped {name}: {reason}")

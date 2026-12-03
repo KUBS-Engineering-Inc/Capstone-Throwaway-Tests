@@ -10,7 +10,14 @@ def scaled_roi(img, name):
     h, w = img.shape[:2]
     x0, y0, x1, y1 = ROIS[name]
     sx, sy = w / REF_W, h / REF_H
-    return int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy)
+    sx0, sy0, sx1, sy1 = int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy)
+
+    # Extend waveform ROI to the bottom of the black spectral plot (0.845 * h = y=649 on 768p),
+    # staying strictly above the "Spectral" UI label while capturing sub-baseline flow.
+    if name == "waveform":
+        sy1 = max(sy1, int(0.845 * h))
+
+    return sx0, sy0, sx1, sy1
 
 
 def crop(img, name):
@@ -18,13 +25,39 @@ def crop(img, name):
     return img[y0:y1, x0:x1], (x0, y0)
 
 
-def extract_waveform(img, threshold=THRESHOLD):
+def achromatic_gray(roi, max_chroma=20):
+    """Convert BGR ROI to grayscale while suppressing any colored UI/trace pixels
+    (both green ECG lines and orange/salmon baseline time ticks).
+
+    Doppler spectral pixels are neutral grayscale (R ≈ G ≈ B), so their channel
+    spread `max(B, G, R) - min(B, G, R)` is small.
+    """
+    b, g, r = cv2.split(roi)
+    c_min = np.minimum(np.minimum(b, g), r)
+    c_max = np.maximum(np.maximum(b, g), r)
+    neutral = c_min.copy()
+    neutral[(c_max.astype(np.int16) - c_min.astype(np.int16)) > max_chroma] = 0
+    return neutral
+
+
+def subtract_horizontal_axis(gray, percentile=25):
+    """Remove static horizontal axis lines (0 cm/s baseline) via per-row percentile subtraction.
+
+    Because the 0 cm/s axis line spans the full width at constant intensity while Doppler flow
+    is intermittent across columns, subtracting each row's 25th-percentile intensity erases the
+    entire thickness of the baseline without carving an artificial gap through bidirectional flow.
+    """
+    row_bg = np.percentile(gray, percentile, axis=1, keepdims=True)
+    return np.clip(gray.astype(np.int16) - np.round(row_bg).astype(np.int16), 0, 255).astype(np.uint8)
+
+
+def extract_waveform(img, threshold=THRESHOLD, y_baseline=None):
     """Return Doppler mask, grayscale ROI, and foreground (x,y) pixels in IMAGE coordinates."""
     roi, (x0, y0) = crop(img, "waveform")
-    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    gray = achromatic_gray(roi)
+    gray_clean = subtract_horizontal_axis(gray)
 
-    # The waveform is bright/gray, while the graph background is nearly black.
-    _, mask = cv2.threshold(gray, threshold, 255, cv2.THRESH_BINARY)
+    _, mask = cv2.threshold(gray_clean, threshold, 255, cv2.THRESH_BINARY)
 
     # Remove isolated single-pixel speckles without erasing the thin waveform.
     mask = cv2.morphologyEx(
@@ -33,7 +66,7 @@ def extract_waveform(img, threshold=THRESHOLD):
 
     ys, xs = np.where(mask > 0)
     waveform_coords = np.column_stack((xs + x0, ys + y0)).astype(np.int32)
-    return mask, gray, waveform_coords
+    return mask, gray_clean, waveform_coords
 
 
 def extract_envelope(mask, gray, offset, median_kernel=MEDIAN_KERNEL,

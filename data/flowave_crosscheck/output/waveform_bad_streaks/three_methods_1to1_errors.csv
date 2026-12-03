@@ -1,0 +1,4 @@
+comparison,n_samples,ours_mean_cm_s,flowave_mean_cm_s,signed_bias_cm_s,mae_cm_s,rmse_cm_s,rel_pct_error
+1. Weighted vs FW wtmean (per-col),426,-7.5484,-15.0237,7.4753,7.6709,13.5977,-49.76
+2. Midpoint vs FW mean (per-col),426,-8.1087,-19.5702,11.4614,12.0781,17.9683,-58.57
+3. Max (raw) vs FW max (per-col),426,-23.3995,-3.4561,-19.9434,23.6371,42.0904,577.06

@@ -1,0 +1,2 @@
+image,columns,both_detected,ours_tavg_cm_s,flowave_mean_tavg_cm_s,flowave_wtmean_tavg_cm_s,flowave_max_tavg_cm_s,mae_vs_mean_cm_s,mae_vs_wtmean_cm_s,mae_vs_max_cm_s,ours_peak_cm_s,flowave_peak_cm_s,flowave_peak_med5_cm_s
+waveform_bad_signal.png,612,543,-11.205,-14.286,-12.092,-3.075,3.174,1.024,8.287,-2.904,-2.904,-2.904

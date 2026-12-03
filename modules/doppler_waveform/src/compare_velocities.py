@@ -2,7 +2,7 @@
 
 Compares time-averaged mean velocity (TAMean) across three Doppler envelope methods:
 1. Intensity-weighted average (`y_weighted`)
-2. Maximum upper envelope (`y_max`, halved after cycle integration per Evans/Li et al.)
+2. Maximum peak excursion envelope (`y_max`, halved after cycle integration per Evans/Li et al.)
 3. Midpoint envelope (`y_midpoint` = (max + min) / 2)
 
 Cardiac cycle segmentation strategy:
@@ -15,7 +15,7 @@ Cardiac cycle segmentation strategy:
   (start of rapid systolic upstroke) before each peak.
 
 Outputs to `data/doppler_waveform/output/velocity_compare/<image_stem>/`:
-- `cycle_velocities.csv`: Beat-by-beat mean velocities and pairwise differences per cycle
+- `cycle_velocities.csv`: Beat-by-beat mean velocities, valid column %, and pairwise differences
 - `velocity_summary.csv`: Multi-cycle time-averaged velocities, bias, RMSE, and % difference
 - `cycle_segmentation_overlay.png`: Visual check showing detected cycle boundaries and method traces
 """
@@ -63,6 +63,7 @@ DOPPLER_COMPARE_MOD = _load_module_from_path(
     REPO_ROOT / "modules" / "doppler_waveform" / "src" / "compare_envelopes.py",
 )
 
+
 def _max_nan_run(arr: np.ndarray) -> int:
     is_nan = ~np.isfinite(arr)
     if not np.any(is_nan):
@@ -71,6 +72,7 @@ def _max_nan_run(arr: np.ndarray) -> int:
     starts = np.flatnonzero(edges == 1)
     ends = np.flatnonzero(edges == -1)
     return int(np.max(ends - starts))
+
 
 def detect_cycles_from_ecg(img: np.ndarray) -> tuple[list[tuple[int, int]], dict]:
     """Primary cycle detector: find R-peak x-coordinates in full-image pixel space.
@@ -181,8 +183,14 @@ def compute_cycle_velocities(
     v_max: np.ndarray,
     v_midpoint: np.ndarray,
     cycles: list[tuple[int, int]],
+    max_sweep_gap_px: int = 20,
 ) -> list[dict]:
-    """Integrate (average) each velocity method over complete, NaN-free cardiac cycles.
+    """Integrate (average) each velocity method over complete cardiac cycles.
+
+    Rejects a cycle if it is interrupted by a wide sweep-bar NaN gap (> `max_sweep_gap_px`
+    consecutive missing columns). For noisy/low-signal traces with minor diastolic dropout
+    (<= `max_sweep_gap_px`), averages over the observed finite columns without fabricating
+    interpolated values, and records `valid_pct` so cycle data quality is explicit.
 
     Per Evans (1985) and Li et al. (1993), the 1/2 factor for the maximum envelope
     method is applied AFTER time-averaging across each complete cardiac cycle.
@@ -197,20 +205,26 @@ def compute_cycle_velocities(
         m_seg = v_max[mask]
         mid_seg = v_midpoint[mask]
 
-        # Skip any cycle interrupted by a sweep-bar NaN gap
-        if not (np.all(np.isfinite(w_seg)) and np.all(np.isfinite(m_seg)) and np.all(np.isfinite(mid_seg))):
+        finite_mask = np.isfinite(w_seg) & np.isfinite(m_seg) & np.isfinite(mid_seg)
+        if not np.any(finite_mask):
             continue
 
-        mean_w = float(np.mean(w_seg))
-        mean_max_raw = float(np.mean(m_seg))
+        # Reject cycles interrupted by a wide sweep-bar blank region
+        if _max_nan_run(np.where(finite_mask, 0.0, np.nan)) > max_sweep_gap_px:
+            continue
+
+        valid_pct = float(np.mean(finite_mask) * 100.0)
+        mean_w = float(np.mean(w_seg[finite_mask]))
+        mean_max_raw = float(np.mean(m_seg[finite_mask]))
         mean_max_half = 0.5 * mean_max_raw
-        mean_mid = float(np.mean(mid_seg))
+        mean_mid = float(np.mean(mid_seg[finite_mask]))
 
         rows.append({
             "cycle_idx": cycle_idx,
             "x_start": x_start,
             "x_end": x_end,
             "width_px": x_end - x_start,
+            "valid_pct": valid_pct,
             "v_weighted_mean": mean_w,
             "v_max_raw_mean": mean_max_raw,
             "v_max_half_mean": mean_max_half,
@@ -236,7 +250,7 @@ def save_cycle_overlay(
 
     curves = [
         ("Weighted Mean", results["weighted_y"], (255, 255, 0)),
-        ("Max Upper Edge", results["max_y"], (0, 255, 255)),
+        ("Max Peak Edge", results["max_y"], (0, 255, 255)),
         ("Midpoint", results["midpoint_y"], (255, 0, 255)),
     ]
     for _, ys, color in curves:
@@ -285,6 +299,7 @@ def run_velocity_comparison(
     output_base_dir: Path,
     y_baseline: float,
     cm_per_px: float,
+    max_sweep_gap_px: int = 20,
 ):
     """Run full cross-module velocity comparison for a single Terason screenshot."""
     image_path = Path(image_path)
@@ -294,9 +309,14 @@ def run_velocity_comparison(
 
     # 1. Extract the 3 unfiltered Doppler envelopes in full-image pixel coordinates
     roi, offset = DOPPLER_COMPARE_MOD.crop(img, "waveform")
-    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-    _, mask = cv2.threshold(gray, DOPPLER_COMPARE_MOD.THRESHOLD, 255, cv2.THRESH_BINARY)
-    env = DOPPLER_COMPARE_MOD.extract_three_envelopes(mask, gray, offset)
+    gray = DOPPLER_COMPARE_MOD.achromatic_gray(roi)
+    gray_clean = DOPPLER_COMPARE_MOD.subtract_horizontal_axis(gray)
+    _, raw_mask = cv2.threshold(gray_clean, DOPPLER_COMPARE_MOD.THRESHOLD, 255, cv2.THRESH_BINARY)
+    mask = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, np.ones((2, 2), dtype=np.uint8))
+
+    env = DOPPLER_COMPARE_MOD.extract_three_envelopes(
+        mask, gray_clean, offset, y_baseline=y_baseline
+    )
     xs = env["x"]
 
     # Convert pixel y-coordinates to instantaneous velocity (cm/s)
@@ -318,9 +338,13 @@ def run_velocity_comparison(
         )
 
     # 4. Compute per-cycle and multi-cycle time-averaged velocities
-    cycle_rows = compute_cycle_velocities(xs, v_weighted, v_max, v_midpoint, cycles)
+    cycle_rows = compute_cycle_velocities(
+        xs, v_weighted, v_max, v_midpoint, cycles, max_sweep_gap_px=max_sweep_gap_px
+    )
     if not cycle_rows:
-        raise RuntimeError(f"All detected cycles in {image_path.name} contained NaN gaps.")
+        raise RuntimeError(
+            f"All detected cycles in {image_path.name} exceeded max_sweep_gap_px={max_sweep_gap_px}."
+        )
 
     out_dir = Path(output_base_dir) / image_path.stem
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -330,7 +354,7 @@ def run_velocity_comparison(
 
     # Save beat-by-beat CSV
     cycle_header = (
-        "cycle_idx,x_start,x_end,width_px,v_weighted_mean,v_max_raw_mean,"
+        "cycle_idx,x_start,x_end,width_px,valid_pct,v_weighted_mean,v_max_raw_mean,"
         "v_max_half_mean,v_midpoint_mean,diff_max_half_vs_weighted,"
         "diff_midpoint_vs_weighted,pct_err_max_half,pct_err_midpoint"
     )
@@ -344,7 +368,7 @@ def run_velocity_comparison(
         delimiter=",",
         header=cycle_header,
         comments="",
-        fmt=["%d", "%d", "%d", "%d", "%.4f", "%.4f", "%.4f", "%.4f", "%.4f", "%.4f", "%.2f", "%.2f"],
+        fmt=["%d", "%d", "%d", "%d", "%.1f", "%.4f", "%.4f", "%.4f", "%.4f", "%.4f", "%.4f", "%.2f", "%.2f"],
     )
 
     # Multi-cycle overall summary (time-weighted across total cycle pixels)
@@ -394,11 +418,11 @@ def main():
     output_dir = data_dir / "output" / "velocity_compare"
 
     # Select input screenshot from `data/doppler_waveform/input/`
-    target_filename = "waveform_good.png"
+    target_filename = "waveform_sweepbar.png"
 
     # Replace with `scale_ocr` outputs for the target image:
-    y_baseline = 420.0   # Pixel y-coordinate of the 0 cm/s baseline
-    cm_per_px = 0.25     # Velocity scale factor (cm/s per vertical pixel)
+    y_baseline = 556.0   # Pixel y-coordinate of the 0 cm/s baseline
+    cm_per_px = 0.66     # Velocity scale factor (cm/s per vertical pixel)
 
     run_velocity_comparison(
         image_path=input_dir / target_filename,

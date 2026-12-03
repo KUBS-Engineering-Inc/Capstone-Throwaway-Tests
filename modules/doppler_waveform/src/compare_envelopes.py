@@ -2,17 +2,17 @@
 
 Methods compared (unfiltered, raw per-column values; no morphology, median filter, or gap-fill):
 1. Intensity-weighted average (center of mass per column)
-2. Maximum upper envelope (top edge per column; 1/2 scaling applied downstream)
-3. Midpoint envelope ((upper_max + lower_min) / 2 per column)
+2. Maximum peak excursion envelope (pixel farthest from 0 cm/s baseline per column; 1/2 scaling applied downstream)
+3. Midpoint envelope ((upper_min_y + lower_max_y) / 2 per column)
 
 Outputs to `data/doppler_waveform/output/waveform_compare/<image_stem>/`:
 - `envelope_comparison_overlay.png`: Thin color-coded overlay of all 3 envelopes
 - `envelope_overlay_weighted.png`: Individual overlay for intensity-weighted mean
-- `envelope_overlay_max.png`: Individual overlay for maximum upper edge
+- `envelope_overlay_max.png`: Individual overlay for maximum peak edge
 - `envelope_overlay_midpoint.png`: Individual overlay for midpoint (max + min) / 2
 - `envelope_comparison.csv`: Combined per-column x, y_weighted, y_max, y_midpoint, valid
 - `envelope_coordinates_weighted.csv`: (x, y) coordinates for weighted average
-- `envelope_coordinates_max.csv`: (x, y) coordinates for maximum upper edge
+- `envelope_coordinates_max.csv`: (x, y) coordinates for maximum peak edge
 - `envelope_coordinates_midpoint.csv`: (x, y) coordinates for midpoint
 - `envelope_y.csv`: 1D y-series for all 3 methods plus validity mask
 - `waveform_coordinates.csv`: All thresholded foreground (x, y) pixels
@@ -22,13 +22,27 @@ import cv2
 import numpy as np
 
 from config import THRESHOLD
-from waveform_extractor import crop
+from waveform_extractor import achromatic_gray, crop, subtract_horizontal_axis
 
 
-def extract_three_envelopes(mask, gray, offset):
-    """Compute raw, unfiltered weighted-average, maximum (top edge), and midpoint envelopes.
+def _detect_baseline_y(gray, y0):
+    """Estimate the 0 cm/s baseline y-coordinate from the strongest horizontal axis row."""
+    row_bg = np.percentile(gray, 25, axis=1)
+    if row_bg.size == 0 or np.max(row_bg) <= THRESHOLD:
+        return None
+    axis_rows = np.flatnonzero(row_bg > THRESHOLD)
+    if axis_rows.size == 0:
+        return None
+    return float(np.mean(axis_rows)) + y0
 
-    Note: In image coordinates, smaller y corresponds to higher upward velocity.
+
+def extract_three_envelopes(mask, gray, offset, y_baseline=None):
+    """Compute raw, unfiltered weighted-average, maximum-excursion, and midpoint envelopes.
+
+    Expects `mask` and `gray` to already have horizontal axis lines removed (e.g. via
+    `subtract_horizontal_axis`). When `y_baseline` is provided, `max_y` selects the
+    foreground pixel with the largest |y - y_baseline| in each column so bidirectional /
+    sub-baseline excursions are captured alongside upward peaks.
     All missing columns remain NaN (no interpolation or smoothing applied).
     """
     if mask.shape != gray.shape:
@@ -46,8 +60,14 @@ def extract_three_envelopes(mask, gray, offset):
         if foreground_y.size:
             top_y = float(foreground_y.min())
             bottom_y = float(foreground_y.max())
+            full_y = foreground_y.astype(float) + y0
 
-            max_y[x] = top_y + y0
+            if y_baseline is not None:
+                peak_idx = int(np.argmax(np.abs(full_y - y_baseline)))
+                max_y[x] = full_y[peak_idx]
+            else:
+                max_y[x] = top_y + y0
+
             midpoint_y[x] = 0.5 * (top_y + bottom_y) + y0
 
             weights = gray[foreground_y, x].astype(float)
@@ -112,10 +132,10 @@ def save_all_overlays(img, results, out_dir):
     """Save 1 thin combined comparison overlay and 3 individual overlays (4 PNGs total)."""
     xs = results["x"]
 
-    # BGR colors: Cyan = Weighted Mean, Yellow = Max Upper Edge, Magenta = Midpoint
+    # BGR colors: Cyan = Weighted Mean, Yellow = Max Peak Edge, Magenta = Midpoint
     curve_specs = [
         ("weighted", "Weighted Mean", results["weighted_y"], (255, 255, 0)),
-        ("max", "Max Upper Edge", results["max_y"], (0, 255, 255)),
+        ("max", "Max Peak Edge", results["max_y"], (0, 255, 255)),
         ("midpoint", "Midpoint (Max+Min)/2", results["midpoint_y"], (255, 0, 255)),
     ]
 
@@ -140,7 +160,7 @@ def save_all_overlays(img, results, out_dir):
         )
 
 
-def compare_waveform_envelopes(image_path, output_base_dir):
+def compare_waveform_envelopes(image_path, output_base_dir, y_baseline=None):
     """Run all 3 unfiltered envelope methods on `image_path` and save 4 overlays + CSVs."""
     image_path = Path(image_path)
     img = cv2.imread(str(image_path))
@@ -149,13 +169,21 @@ def compare_waveform_envelopes(image_path, output_base_dir):
 
     roi, offset = crop(img, "waveform")
     x0, y0 = offset
-    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-    _, mask = cv2.threshold(gray, THRESHOLD, 255, cv2.THRESH_BINARY)
+    gray = achromatic_gray(roi)
+    ref_baseline = y_baseline if y_baseline is not None else _detect_baseline_y(gray, y0)
+    gray_clean = subtract_horizontal_axis(gray)
+    _, raw_mask = cv2.threshold(gray_clean, THRESHOLD, 255, cv2.THRESH_BINARY)
+    clean_mask = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
 
-    ys, xs_fg = np.where(mask > 0)
+    ys, xs_fg = np.where(clean_mask > 0)
     waveform_coords = np.column_stack((xs_fg + x0, ys + y0)).astype(np.int32)
 
-    results = extract_three_envelopes(mask, gray, offset)
+    results = extract_three_envelopes(
+        clean_mask,
+        gray_clean,
+        offset,
+        y_baseline=ref_baseline,
+    )
 
     out_dir = Path(output_base_dir) / image_path.stem
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -237,9 +265,8 @@ def main():
 
     # Select which PNG in `data/doppler_waveform/input/` to compare:
     # Options: "waveform_good.png", "waveform_bad_signal.png",
-    #          "waveform_bad_streaks.png", "waveform_envelope.png",
-    #          "waveform_sweepbar.png"
-    target_filename = "waveform_good.png"
+    #          "waveform_bad_streaks.png", "waveform_sweepbar.png"
+    target_filename = "waveform_sweepbar.png"
 
     image_path = input_dir / target_filename
     compare_waveform_envelopes(image_path, output_compare_dir)

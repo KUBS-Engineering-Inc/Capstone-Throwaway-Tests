@@ -18,17 +18,30 @@ REPO = Path(__file__).resolve().parents[2]
 WAVE_SRC = REPO / "modules" / "doppler_waveform" / "src"
 
 sys.path.insert(0, str(REPO / "tools" / "flowave"))
-sys.path.insert(0, str(WAVE_SRC))
 
 from flowave import calibration, resolve_input, velocity_scales  # noqa: E402
 
 
 def _load_module(name: str, file_path: Path):
-    spec = importlib.util.spec_from_file_location(name, file_path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    """Load `file_path` without leaving its `config.py` cached in `sys.modules`."""
+    module_dir = str(file_path.parent)
+    inserted = False
+    if module_dir not in sys.path:
+        sys.path.insert(0, module_dir)
+        inserted = True
+    cached_config = sys.modules.pop("config", None)
+    try:
+        spec = importlib.util.spec_from_file_location(name, file_path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+    finally:
+        sys.modules.pop("config", None)
+        if cached_config is not None:
+            sys.modules["config"] = cached_config
+        if inserted and module_dir in sys.path:
+            sys.path.remove(module_dir)
 
 
 _cmp_vel = _load_module("dw_compare_velocities", WAVE_SRC / "compare_velocities.py")

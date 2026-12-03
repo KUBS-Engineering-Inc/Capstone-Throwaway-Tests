@@ -1,0 +1,4 @@
+cycle_idx,x_start,x_end,width_px,valid_pct,v_weighted_mean,v_max_raw_mean,v_max_half_mean,v_midpoint_mean,diff_max_half_vs_weighted,diff_midpoint_vs_weighted,pct_err_max_half,pct_err_midpoint
+1,166,338,172,47.7,4.2399,23.6876,11.8438,5.6543,7.6039,1.4144,-179.34,-33.36
+2,338,527,189,87.3,4.3988,14.4680,7.2340,4.5080,2.8352,0.1092,-64.45,-2.48
+3,527,699,172,91.2,3.0022,8.4778,4.2389,3.2425,1.2367,0.2403,-41.19,-8.00

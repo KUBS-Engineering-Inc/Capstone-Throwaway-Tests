@@ -314,8 +314,9 @@ def run_velocity_comparison(
     _, raw_mask = cv2.threshold(gray_clean, DOPPLER_COMPARE_MOD.THRESHOLD, 255, cv2.THRESH_BINARY)
     mask = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, np.ones((2, 2), dtype=np.uint8))
 
-    env = DOPPLER_COMPARE_MOD.extract_three_envelopes(
-        mask, gray_clean, offset, y_baseline=y_baseline
+    # 1. Extract the 3 unfiltered Doppler envelopes via the shared canonical helper
+    env, _, y_baseline = DOPPLER_COMPARE_MOD.compute_envelopes_for_image(
+        img, y_baseline=y_baseline
     )
     xs = env["x"]
 

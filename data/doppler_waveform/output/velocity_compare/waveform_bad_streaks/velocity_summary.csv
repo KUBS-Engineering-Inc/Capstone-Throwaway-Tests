@@ -1,0 +1,15 @@
+metric,value
+image,waveform_bad_streaks.png
+cycle_detection_method,ecg
+complete_cycles_count,3
+y_baseline_px,556.00
+cm_per_px,0.660000
+tamean_weighted_cm_s,3.9146
+tamean_max_half_cm_s,8.8910
+tamean_midpoint_cm_s,4.4805
+bias_max_half_vs_weighted_cm_s,4.9763
+bias_midpoint_vs_weighted_cm_s,0.5659
+rmse_max_half_vs_weighted_cm_s,5.8599
+rmse_midpoint_vs_weighted_cm_s,0.8208
+rel_pct_diff_max_half,-127.12
+rel_pct_diff_midpoint,-14.46
